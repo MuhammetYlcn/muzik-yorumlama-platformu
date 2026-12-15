@@ -1,0 +1,11 @@
+# Raporlar, odev belgeleri ve kisisel dosyalar depoya girmez
+*.docx
+*.pdf
+*.bak
+Ekran görüntüsü*.png
+
+# Arac ciktilari
+node_modules/
+__pycache__/
+*.pyc
+.venv/
