@@ -11,8 +11,8 @@
 // =====================================================================
 
 const AYAR = {
-  ornekVeri: true,
-  adres: 'http://localhost:5000/api',
+  ornekVeri: false,   // true: sunucusuz, ornek veriyle calisir
+  adres: '/api',      // arayuz backend'den (http://localhost:5000) sunuluyor
 };
 
 const SQL = {
@@ -20,7 +20,7 @@ const SQL = {
 
   giris: `SELECT kullanici_id, kullanici_adi
 FROM dbo.kullanici
-WHERE kullanici_adi = ? AND sifre_hash = ?;   -- backend sifreyi hash'leyip karsilastirir`,
+WHERE kullanici_adi = ? AND sifre_hash = ?;   -- 2. parametre: girilen sifrenin SHA-256'si (backend hesaplar)`,
 
   turler: `SELECT tur_id, ad FROM dbo.tur ORDER BY ad;`,
 
@@ -32,41 +32,71 @@ WHERE tip = ?
   AND (? IS NULL OR N', ' + turler + N',' LIKE N'%, ' + ? + N',%')
 ORDER BY ortalama DESC, puanlama_sayisi DESC;   -- sirala: puan | populer | ad | yeni`,
 
-  album: `SELECT * FROM dbo.v_katalog WHERE tip = N'album' AND id = ?;
+  album: `SELECT v.*, a.cikis_tarihi
+FROM dbo.v_katalog v JOIN dbo.album a ON a.album_id = v.id
+WHERE v.tip = N'album' AND v.id = ?;
 
 SELECT sa.sanatci_id, sa.ad, sa.ulke
 FROM dbo.album_sanatci asa JOIN dbo.sanatci sa ON sa.sanatci_id = asa.sanatci_id
-WHERE asa.album_id = ?;
+WHERE asa.album_id = ?
+ORDER BY sa.ad;
 
 SELECT s.sarki_id, s.sira_no, s.ad, s.sure_sn, s.ortalama, t.ad AS tur_adi
 FROM dbo.sarki s JOIN dbo.tur t ON t.tur_id = s.tur_id
 WHERE s.album_id = ? ORDER BY s.sira_no;
 
 -- incelemeler: bkz. inceleme_kartlari (WHERE i.album_id = ?)
-SELECT puan, COUNT(*) AS sayi FROM dbo.inceleme WHERE album_id = ? GROUP BY puan;`,
 
-  sarki: `SELECT * FROM dbo.v_katalog WHERE tip = N'sarki' AND id = ?;
+-- Puan dagilimi: 10 puanin hepsi, hic verilmeyenler 0
+SELECT p.puan, COUNT(i.inceleme_id) AS sayi
+FROM (VALUES (0.5),(1.0),(1.5),(2.0),(2.5),(3.0),(3.5),(4.0),(4.5),(5.0)) p(puan)
+LEFT JOIN dbo.inceleme i ON i.puan = p.puan AND i.album_id = ?
+GROUP BY p.puan
+ORDER BY p.puan;`,
 
-SELECT sa.sanatci_id, sa.ad, ss.rol
+  sarki: `SELECT v.*, s.sure_sn, s.sira_no
+FROM dbo.v_katalog v JOIN dbo.sarki s ON s.sarki_id = v.id
+WHERE v.tip = N'sarki' AND v.id = ?;
+
+SELECT sa.sanatci_id, sa.ad, sa.ulke, ss.rol
 FROM dbo.sarki_sanatci ss JOIN dbo.sanatci sa ON sa.sanatci_id = ss.sanatci_id
-WHERE ss.sarki_id = ? ORDER BY ss.rol, sa.ad;
+WHERE ss.sarki_id = ?
+ORDER BY ss.rol, sa.ad;
 
-SELECT puan, COUNT(*) AS sayi FROM dbo.inceleme WHERE sarki_id = ? GROUP BY puan;`,
+-- incelemeler: bkz. inceleme_kartlari (WHERE i.sarki_id = ?)
 
-  ben: `-- Giris yapan kullanicinin bu album/sarki ile iliskisi
-SELECT inceleme_id, puan, inceleme_metni FROM dbo.inceleme  WHERE kullanici_id = ? AND album_id = ?;
-SELECT COUNT(*) FROM dbo.dinleme_kaydi WHERE kullanici_id = ? AND album_id = ?;
-SELECT COUNT(*) FROM dbo.dinlenecekler WHERE kullanici_id = ? AND album_id = ?;
-SELECT COUNT(*) FROM dbo.album_favori  WHERE kullanici_id = ? AND album_id = ?;`,
+SELECT p.puan, COUNT(i.inceleme_id) AS sayi
+FROM (VALUES (0.5),(1.0),(1.5),(2.0),(2.5),(3.0),(3.5),(4.0),(4.5),(5.0)) p(puan)
+LEFT JOIN dbo.inceleme i ON i.puan = p.puan AND i.sarki_id = ?
+GROUP BY p.puan
+ORDER BY p.puan;`,
 
-  inceleme_kartlari: `SELECT i.inceleme_id, i.kullanici_id, k.kullanici_adi, i.puan, i.inceleme_metni,
-       i.olusturma_tarihi, i.guncelleme_tarihi, i.album_id, i.sarki_id,
+  ben: `-- Giris yapan kullanicinin bu album/sarki ile iliskisi (sarkida sarki_id ve sarki_favori)
+SELECT inceleme_id, puan, inceleme_metni FROM dbo.inceleme WHERE kullanici_id = ? AND album_id = ?;
+
+SELECT (SELECT COUNT(*) FROM dbo.dinleme_kaydi WHERE kullanici_id = ? AND album_id = ?) AS dinleme_sayisi,
+       CASE WHEN EXISTS (SELECT 1 FROM dbo.dinlenecekler WHERE kullanici_id = ? AND album_id = ?) THEN 1 ELSE 0 END AS dinlenecek,
+       CASE WHEN EXISTS (SELECT 1 FROM dbo.album_favori WHERE kullanici_id = ? AND album_id = ?) THEN 1 ELSE 0 END AS favori;`,
+
+  inceleme_kartlari: `-- Inceleme karti (Kartlar.java): yorum sayisi cevaplar dahil (ozyinelemeli CTE)
+WITH agac AS (
+    SELECT a.yorum_id, a.inceleme_id
+    FROM dbo.ana_yorum a
+    UNION ALL
+    SELECT c.yorum_id, agac.inceleme_id
+    FROM dbo.cevap_yorum c JOIN agac ON c.ust_yorum_id = agac.yorum_id
+)
+SELECT i.inceleme_id, i.kullanici_id, k.kullanici_adi, i.album_id, i.sarki_id, i.puan, i.inceleme_metni,
+       i.olusturma_tarihi, i.guncelleme_tarihi,
        (SELECT COUNT(*) FROM dbo.inceleme_begeni b WHERE b.inceleme_id = i.inceleme_id) AS begeni_sayisi,
-       (SELECT COUNT(*) FROM dbo.ana_yorum a WHERE a.inceleme_id = i.inceleme_id)      AS yorum_sayisi,
+       (SELECT COUNT(*) FROM agac WHERE agac.inceleme_id = i.inceleme_id)             AS yorum_sayisi,
        CASE WHEN EXISTS (SELECT 1 FROM dbo.inceleme_begeni b
-                         WHERE b.inceleme_id = i.inceleme_id AND b.kullanici_id = ?) THEN 1 ELSE 0 END AS begendim
+                         WHERE b.inceleme_id = i.inceleme_id AND b.kullanici_id = ?) THEN 1 ELSE 0 END AS begendim,
+       v.tip AS hedef_tip, v.id AS hedef_id, v.ad AS hedef_ad, ...      -- incelenen album/sarki
 FROM dbo.inceleme i
 JOIN dbo.kullanici k ON k.kullanici_id = i.kullanici_id
+JOIN dbo.v_katalog v ON (v.tip = N'album' AND v.id = i.album_id)
+                     OR (v.tip = N'sarki' AND v.id = i.sarki_id)
 WHERE i.album_id = ?
 ORDER BY begeni_sayisi DESC, i.olusturma_tarihi DESC;`,
 
@@ -98,21 +128,23 @@ WHERE b.inceleme_id = ? ORDER BY b.tarih;`,
   begen: `INSERT INTO dbo.inceleme_begeni (kullanici_id, inceleme_id) VALUES (?, ?);`,
   begeni_sil: `DELETE FROM dbo.inceleme_begeni WHERE kullanici_id = ? AND inceleme_id = ?;`,
 
-  yorum_ekle: `BEGIN TRANSACTION;
-INSERT INTO dbo.yorum (kullanici_id, metin) VALUES (?, ?);
-DECLARE @yeni INT = SCOPE_IDENTITY();
+  yorum_ekle: `-- TRANSACTION (Java/JDBC: setAutoCommit(false) ... commit / hata olursa rollback)
+INSERT INTO dbo.yorum (kullanici_id, metin) OUTPUT INSERTED.yorum_id VALUES (?, ?);
 -- incelemeye yaziliyorsa:
-INSERT INTO dbo.ana_yorum (yorum_id, inceleme_id) VALUES (@yeni, ?);
+INSERT INTO dbo.ana_yorum (yorum_id, inceleme_id) VALUES (?, ?);
 -- bir yoruma cevapsa (yukaridaki yerine):
-INSERT INTO dbo.cevap_yorum (yorum_id, ust_yorum_id) VALUES (@yeni, ?);
-COMMIT;`,
+INSERT INTO dbo.cevap_yorum (yorum_id, ust_yorum_id) VALUES (?, ?);
+-- COMMIT`,
 
-  dinleme_ekle: `INSERT INTO dbo.dinleme_kaydi (kullanici_id, album_id, sarki_id) VALUES (?, ?, ?);`,
+  dinleme_ekle: `INSERT INTO dbo.dinleme_kaydi (kullanici_id, album_id, sarki_id)
+OUTPUT INSERTED.dinleme_id
+VALUES (?, ?, ?);`,
   dinlenecek_ekle: `INSERT INTO dbo.dinlenecekler (kullanici_id, album_id, sarki_id) VALUES (?, ?, ?);`,
-  dinlenecek_sil: `DELETE FROM dbo.dinlenecekler WHERE kullanici_id = ? AND (album_id = ? OR sarki_id = ?);`,
+  dinlenecek_sil: `DELETE FROM dbo.dinlenecekler WHERE kullanici_id = ? AND album_id = ?;   -- sarki icin sarki_id`,
 
-  favori_ekle: `-- Bos ilk sira (1-3) bulunur; doluysa CK/UNIQUE kisitlari zaten engeller
+  favori_ekle: `-- Bos ilk sira (1-3) bulunur; uc sira da doluysa hic satir eklenmez
 INSERT INTO dbo.album_favori (kullanici_id, album_id, sira)
+OUTPUT INSERTED.sira
 SELECT ?, ?, MIN(n.sira)
 FROM (VALUES (1),(2),(3)) n(sira)
 WHERE n.sira NOT IN (SELECT sira FROM dbo.album_favori WHERE kullanici_id = ?)
@@ -130,41 +162,52 @@ JOIN dbo.sarki_sanatci ss ON ss.sarki_id = v.id AND v.tip = N'sarki'
 WHERE ss.sanatci_id = ? ORDER BY v.ortalama DESC;`,
 
   profil: `SELECT kullanici_id, kullanici_adi, kayit_tarihi FROM dbo.kullanici WHERE kullanici_adi = ?;
+-- asagidaki ? parametreleri: bulunan kullanici_id
 
-SELECT (SELECT COUNT(*) FROM dbo.dinleme_kaydi WHERE kullanici_id = @id) AS dinleme,
-       (SELECT COUNT(*) FROM dbo.inceleme      WHERE kullanici_id = @id) AS inceleme,
-       (SELECT COUNT(*) FROM dbo.takip WHERE takip_edilen_id = @id)      AS takipci,
-       (SELECT COUNT(*) FROM dbo.takip WHERE takip_eden_id   = @id)      AS takip;
+SELECT (SELECT COUNT(*) FROM dbo.dinleme_kaydi WHERE kullanici_id = ?) AS dinleme,
+       (SELECT COUNT(*) FROM dbo.inceleme      WHERE kullanici_id = ?) AS inceleme,
+       (SELECT COUNT(*) FROM dbo.takip WHERE takip_edilen_id = ?)      AS takipci,
+       (SELECT COUNT(*) FROM dbo.takip WHERE takip_eden_id   = ?)      AS takip;
 
 -- Favori tur: saklanmaz, dinleme kayitlarindan hesaplanir
 SELECT TOP (1) t.ad, COUNT(DISTINCT d.dinleme_id) AS dinleme
 FROM dbo.dinleme_kaydi d
 JOIN dbo.sarki s ON s.sarki_id = d.sarki_id OR s.album_id = d.album_id
 JOIN dbo.tur   t ON t.tur_id   = s.tur_id
-WHERE d.kullanici_id = @id
-GROUP BY t.ad ORDER BY dinleme DESC;
+WHERE d.kullanici_id = ?
+GROUP BY t.ad
+ORDER BY dinleme DESC, t.ad;
 
 SELECT f.sira, v.* FROM dbo.album_favori f
 JOIN dbo.v_katalog v ON v.tip = N'album' AND v.id = f.album_id
-WHERE f.kullanici_id = @id ORDER BY f.sira;      -- sarki_favori icin ayni
+WHERE f.kullanici_id = ? ORDER BY f.sira;      -- sarki_favori icin ayni
 
-SELECT d.dinleme_id, d.dinleme_tarihi, v.*, i.puan
+-- incelemeler: bkz. inceleme_kartlari (WHERE i.kullanici_id = ? ORDER BY i.olusturma_tarihi DESC)
+
+-- Gunluk
+SELECT d.dinleme_id, d.dinleme_tarihi, i.puan, v.*
 FROM dbo.dinleme_kaydi d
 JOIN dbo.v_katalog v ON (v.tip = N'album' AND v.id = d.album_id) OR (v.tip = N'sarki' AND v.id = d.sarki_id)
 LEFT JOIN dbo.inceleme i ON i.kullanici_id = d.kullanici_id
      AND (i.album_id = d.album_id OR i.sarki_id = d.sarki_id)
-WHERE d.kullanici_id = @id ORDER BY d.dinleme_tarihi DESC;`,
+WHERE d.kullanici_id = ? ORDER BY d.dinleme_tarihi DESC;
+
+SELECT l.liste_id, l.ekleme_tarihi, v.*
+FROM dbo.dinlenecekler l
+JOIN dbo.v_katalog v ON (v.tip = N'album' AND v.id = l.album_id) OR (v.tip = N'sarki' AND v.id = l.sarki_id)
+WHERE l.kullanici_id = ? ORDER BY l.ekleme_tarihi DESC;
+
+SELECT k.kullanici_id, k.kullanici_adi FROM dbo.takip t
+JOIN dbo.kullanici k ON k.kullanici_id = t.takip_eden_id
+WHERE t.takip_edilen_id = ? ORDER BY t.tarih;      -- takip edilenler icin tersi`,
 
   takip_et: `INSERT INTO dbo.takip (takip_eden_id, takip_edilen_id) VALUES (?, ?);`,
   takip_birak: `DELETE FROM dbo.takip WHERE takip_eden_id = ? AND takip_edilen_id = ?;`,
 
-  akis: `-- Takip edilenlerin son incelemeleri
-SELECT TOP (12) i.*, k.kullanici_adi
-FROM dbo.takip t
-JOIN dbo.inceleme  i ON i.kullanici_id = t.takip_edilen_id
-JOIN dbo.kullanici k ON k.kullanici_id = i.kullanici_id
-WHERE t.takip_eden_id = ?
-ORDER BY ISNULL(i.guncelleme_tarihi, i.olusturma_tarihi) DESC;
+  akis: `-- Takip edilenlerin son 12 incelemesi: inceleme_kartlari, su kosulla
+WHERE i.kullanici_id IN (SELECT takip_edilen_id FROM dbo.takip WHERE takip_eden_id = ?)
+ORDER BY ISNULL(i.guncelleme_tarihi, i.olusturma_tarihi) DESC
+OFFSET 0 ROWS FETCH NEXT 12 ROWS ONLY;
 
 -- En yuksek puanli albumler
 SELECT TOP (6) * FROM dbo.v_katalog

@@ -21,7 +21,7 @@ Sayfa.giris = async () => {
         <div class="ornek-hesaplar">
           ${kullanicilar.map(k => `<button type="button" data-ad="${h(k.kullanici_adi)}">${avatarHTML(k.kullanici_adi, 22)}${h(k.kullanici_adi)}</button>`).join('')}
         </div>
-        ${AYAR.ornekVeri ? '<p class="puan-sayi" style="margin:16px 0 0;text-align:center">Örnek veri modunda şifre denetlenmez.</p>' : ''}
+        <p class="puan-sayi" style="margin:16px 0 0;text-align:center">${AYAR.ornekVeri ? 'Örnek veri modunda şifre denetlenmez.' : 'Örnek hesapların şifresi: 1234'}</p>
       </form>
     </div>`;
   const gir = async (ad, sifre) => {
@@ -29,7 +29,7 @@ Sayfa.giris = async () => {
     catch (e) { bildir(e.message, true); }
   };
   $('#giris-form').onsubmit = e => { e.preventDefault(); gir($('#g-ad').value, $('#g-sifre').value); };
-  $$('[data-ad]').forEach(b => b.onclick = () => gir(b.dataset.ad, ''));
+  $$('[data-ad]').forEach(b => b.onclick = () => gir(b.dataset.ad, '1234'));
 };
 
 // ======================= ANA SAYFA =======================

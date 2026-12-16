@@ -1,6 +1,6 @@
 # plaklık — Backend sözleşmesi
 
-Arayüz (`arayuz/`) hazır ve şu an **örnek veriyle** çalışıyor: `index.html`'i açmanız yeterli. Backend'in işi, aşağıdaki adreslere SQL Server'dan aldığı veriyi **JSON** olarak döndürmek. Arayüz kodunda başka bir değişiklik gerekmez.
+Arayüz (`arayuz/`) aşağıdaki adreslerden SQL Server verisini **JSON** olarak ister. Backend bu adresleri `backend/` klasöründe karşılar (en altta). `AYAR.ornekVeri = true` yapılırsa arayüz backend'siz, örnek veriyle de çalışır.
 
 ## Backend bağlanınca yapılacak tek değişiklik
 
@@ -124,46 +124,23 @@ Ağaç düz liste olarak döner; arayüz `ust_yorum_id` ile iç içe çizer (ana
 ## Veritabanında hazır olması gerekenler
 
 1. `01_tablolar.sql`, `02_ornek_veri.sql`
-2. `06_view_procedure.sql`: `dbo.v_katalog`, `dbo.sp_inceleme_kaydet`
+2. `06_view_procedure.sql`: `dbo.v_katalog`, `dbo.sp_inceleme_kaydet`; `08_sifreler.sql`: örnek hesapların şifresi `1234` (SHA-256)
 3. `07_ileri_sorgular.sql`: istatistik sayfasının 5 sorgusu (backend aynı sorguları çalıştırır)
 
-## Örnek: bir adres Flask ile nasıl yazılır
+## Backend: `backend/` (Java + Spring Boot, saf JDBC)
 
-Flask öğrenmeden yön göstermesi için tek örnek. Diğer adresler aynı kalıpla yazılır.
+Bu sözleşmenin tamamı `backend/` klasöründe yazılıdır. Çalıştırma adımları README'dedir. Spring yalnızca HTTP ve JSON için kullanılır; veri tabanına `java.sql` ile erişilir, ORM yoktur. Bir adresin yazılış kalıbı (`IncelemeDenetleyici.java`):
 
-```python
-# pip install flask pyodbc
-from flask import Flask, jsonify, request
-import pyodbc
-
-app = Flask(__name__, static_folder='../arayuz', static_url_path='')
-BAGLANTI = ('DRIVER={ODBC Driver 18 for SQL Server};SERVER=localhost;DATABASE=MuzikPlatformu;'
-            'Trusted_Connection=yes;TrustServerCertificate=yes')
-
-def satirlar(cursor):
-    sutunlar = [c[0] for c in cursor.description]
-    return [dict(zip(sutunlar, r)) for r in cursor.fetchall()]
-
-@app.get('/')
-def ana():
-    return app.send_static_file('index.html')
-
-@app.post('/api/inceleme')
-def inceleme_kaydet():
-    g = request.get_json()
-    try:
-        with pyodbc.connect(BAGLANTI) as b:
-            c = b.cursor()
-            c.execute('EXEC dbo.sp_inceleme_kaydet @kullanici_id=?, @album_id=?, @sarki_id=?, @puan=?, @inceleme_metni=?',
-                      g['kullanici_id'], g.get('album_id'), g.get('sarki_id'), g['puan'], g.get('inceleme_metni'))
-            sonuc = satirlar(c)[0]
-            b.commit()
-            return jsonify(sonuc)
-    except pyodbc.Error as e:
-        return jsonify(hata=str(e)), 400      # gerçek uygulamada yukarıdaki tabloya göre Türkçeleştirin
-
-if __name__ == '__main__':
-    app.run(port=5000, debug=True)
+```java
+@PostMapping("/inceleme")
+public Map<String, Object> kaydet(@RequestBody Map<String, Object> g) throws SQLException {
+    ...
+    return vt.satir("""
+            EXEC dbo.sp_inceleme_kaydet
+                 @kullanici_id = ?, @album_id = ?, @sarki_id = ?,
+                 @puan = ?, @inceleme_metni = ?;""",
+            Vt.sayi(g.get("kullanici_id")), albumId, sarkiId, puan, metin);
+}
 ```
 
-Not: pyodbc `DECIMAL` değerlerini Python `Decimal`, tarihleri `datetime` olarak döndürür. Bunları JSON'a koymadan önce `float(...)` ve `.isoformat()` ile çevirin; arayüz puanları sayı, tarihleri `"2026-06-04T10:00:00"` biçiminde bekliyor.
+`Vt.satir` / `Vt.liste`, `DriverManager.getConnection` ile bağlanır, `PreparedStatement.setObject` ile `?` parametrelerini verir ve `ResultSet` satırlarını sütun adı → değer olarak döndürür (`DECIMAL` → sayı, tarih → `"2026-06-04T10:00:00"`). SQL hataları `HataYakalayici.java`'da yukarıdaki tabloya göre Türkçeleştirilir.

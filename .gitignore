@@ -9,3 +9,7 @@ node_modules/
 __pycache__/
 *.pyc
 .venv/
+backend/target/
+backend/.mvn/wrapper/maven-wrapper.jar
+.idea/
+*.iml
